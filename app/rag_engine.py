@@ -30,6 +30,10 @@ class LocalHashEmbeddingFunction(EmbeddingFunction[Documents]):
     def __init__(self, dim: int = 128) -> None:
         self.dim = dim
 
+    @classmethod
+    def build_from_config(cls, config: dict[str, int]) -> "LocalHashEmbeddingFunction":
+        return cls(dim=config.get("dim", 128))
+
     @staticmethod
     def name() -> str:
         return "local_hash_embedding"
