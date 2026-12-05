@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VoiceOps AI — Real-Time FinTech Voice Command Center</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            void: "#050811",
+            obsidian: "#0b1120",
+            cyanGlow: "#38bdf8",
+            indigoGlow: "#818cf8",
+          },
+          fontFamily: {
+            sans: ["Inter", "system-ui", "sans-serif"],
+            mono: ["JetBrains Mono", "Fira Code", "monospace"],
+          },
+        },
+      },
+    };
+  </script>
+  <link rel="stylesheet" href="/static/css/tokens.css" />
+  <link rel="stylesheet" href="/static/css/components.css" />
+</head>
+<body class="bg-void text-slate-50 antialiased selection:bg-sky-400/30 selection:text-sky-200">
+  <a href="#main-workspace" class="skip-link">Skip to Voice Command Workspace</a>
+
+  <!-- 3D Perspective Ambient Backdrop -->
+  <div class="spatial-backdrop" aria-hidden="true">
+    <div class="ambient-orb orb-1"></div>
+    <div class="ambient-orb orb-2"></div>
+    <div class="spatial-grid-plane"></div>
+  </div>
+
+  <!-- Glass Sticky Topbar -->
+  <header class="sticky top-0 z-50 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 bg-slate-950/75 px-4 py-3.5 backdrop-blur-xl sm:px-8">
+    <div class="flex items-center gap-3.5">
+      <div class="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-sky-400 to-indigo-500 font-mono text-sm font-extrabold text-slate-950 shadow-lg shadow-sky-500/30" aria-hidden="true">
+        VO
+      </div>
+      <div>
+        <div class="flex items-center gap-2.5">
+          <h1 class="text-base font-bold tracking-tight text-white sm:text-lg">VoiceOps AI</h1>
+          <span id="conn-status" class="badge" role="status" aria-live="polite">DISCONNECTED</span>
+        </div>
+        <p class="hidden text-xs text-slate-400 sm:block">Full-Duplex FinTech Collections, RAG &amp; Compliance Engine</p>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2.5" aria-label="Real-Time Latency Telemetry">
+      <span id="metric-ttft" class="rounded-lg border border-slate-800 bg-slate-900/90 px-3 py-1.5 font-mono text-xs text-sky-300 shadow-inner">
+        TTFT: -- ms
+      </span>
+      <span id="metric-ttfa" class="rounded-lg border border-slate-800 bg-slate-900/90 px-3 py-1.5 font-mono text-xs text-emerald-300 shadow-inner">
+        TTFA: -- ms
+      </span>
+    </div>
+  </header>
+
+  <!-- Main Responsive Split Workspace -->
+  <main id="main-workspace" class="mx-auto grid max-w-[1460px] grid-cols-1 gap-6 p-4 sm:p-6 lg:grid-cols-12">
+    <!-- Left Column (7 cols on lg+): 3D Acoustic Stage & Full-Duplex Call Stream -->
+    <section class="panel tilt-card flex flex-col gap-4 rounded-2xl border border-slate-800/90 bg-slate-900/65 p-5 backdrop-blur-2xl sm:p-6 lg:col-span-7" aria-labelledby="call-heading">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-3.5">
+        <h2 id="call-heading" class="text-base font-bold tracking-tight text-white">Full-Duplex Voice Stream</h2>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <label for="customer-select" class="font-mono text-xs text-slate-400">Account:</label>
+          <select id="customer-select" aria-label="Select Customer Account" class="min-h-[42px] rounded-lg border border-slate-700 bg-slate-800/90 px-3 py-2 text-sm text-slate-100 transition hover:border-sky-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400">
+            <option value="CUST-101">CUST-101 — Arjun Sharma (₹4,500 EMI)</option>
+            <option value="CUST-102">CUST-102 — Priya Nair (₹12,800 EMI)</option>
+            <option value="CUST-103">CUST-103 — Karthik Iyer (Delinquent)</option>
+          </select>
+
+          <button id="btn-connect" type="button" class="min-h-[42px] rounded-lg bg-gradient-to-r from-sky-400 to-cyan-300 px-4 py-2 text-sm font-semibold text-slate-950 shadow-lg shadow-sky-500/25 transition hover:-translate-y-0.5 hover:from-sky-300 hover:to-cyan-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400">
+            Start Call
+          </button>
+
+          <button id="btn-mic" type="button" class="min-h-[42px] rounded-lg border border-slate-700 bg-slate-800/90 px-3.5 py-2 text-sm font-semibold text-slate-100 transition hover:-translate-y-0.5 hover:border-sky-400 hover:bg-slate-700/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400">
+            Enable Mic
+          </button>
+
+          <button id="btn-barge-in" type="button" title="Shortcut: Escape" class="min-h-[42px] rounded-lg border border-rose-500/50 bg-rose-500/15 px-3.5 py-2 text-sm font-semibold text-rose-300 transition hover:-translate-y-0.5 hover:bg-rose-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400">
+            Barge-In Cut
+          </button>
+        </div>
+      </div>
+
+      <!-- 3D Acoustic Orb + Mirrored Gradient Waveform -->
+      <div class="acoustic-stage rounded-xl border border-slate-800/90 bg-slate-950/75 p-3.5 shadow-inner" aria-label="Live Voice Activity Visualizer">
+        <div class="orb-wrapper" aria-hidden="true">
+          <div class="orb-ring"></div>
+          <div id="voice-orb" class="voice-orb"></div>
+        </div>
+        <canvas id="waveform" width="640" height="68" role="img" aria-label="Real-time audio waveform"></canvas>
+      </div>
+
+      <!-- Live Accessible Transcript Feed -->
+      <div id="transcript-feed" class="transcript-feed rounded-xl border border-slate-800/90 bg-slate-950/70 p-4" role="log" aria-live="polite" aria-label="Conversation Transcript"></div>
+
+      <!-- Sample Utterance Chips -->
+      <div class="flex flex-wrap gap-2" role="group" aria-label="Sample Customer Utterances">
+        <button class="chip rounded-full border border-slate-700/80 bg-slate-900/90 px-3.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-sky-400 hover:text-white" type="button" data-utterance="Please reschedule my EMI due date by 7 days">
+          Reschedule EMI (+7d)
+        </button>
+        <button class="chip rounded-full border border-slate-700/80 bg-slate-900/90 px-3.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-amber-400 hover:text-white" type="button" data-utterance="I have a duplicate UPI payment dispute of 12800 rupees on TXN-7744">
+          Dispute ₹12,800 (HITL)
+        </button>
+        <button class="chip rounded-full border border-slate-700/80 bg-slate-900/90 px-3.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-emerald-400 hover:text-white" type="button" data-utterance="Are there any foreclosure charges on floating rate loans?">
+          Foreclosure Policy FAQ
+        </button>
+      </div>
+
+      <!-- Text / TTS Simulation Input -->
+      <form id="utterance-form" class="flex flex-wrap items-center gap-2.5" aria-label="Send Simulated Customer Message">
+        <label for="utterance-input" class="skip-link">Customer utterance</label>
+        <input id="utterance-input" type="text" placeholder="Type or speak a customer request..." autocomplete="off" class="min-h-[44px] flex-1 rounded-lg border border-slate-700 bg-slate-900/90 px-3.5 py-2 text-sm text-white placeholder-slate-400 transition focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400/50" />
+        <label class="checkbox-label font-mono text-xs text-slate-300">
+          <input id="tts-toggle" type="checkbox" checked /> Speak Audio
+        </label>
+        <button type="submit" class="min-h-[44px] rounded-lg bg-sky-400 px-5 py-2 text-sm font-semibold text-slate-950 shadow-md shadow-sky-500/20 transition hover:bg-sky-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400">
+          Send
+        </button>
+      </form>
+    </section>
+
+    <!-- Right Column (5 cols on lg+): SQLite ACID Ledger, LangGraph Trace & Supervisor HITL Queue -->
+    <aside class="panel tilt-card flex flex-col gap-4 rounded-2xl border border-slate-800/90 bg-slate-900/65 p-5 backdrop-blur-2xl sm:p-6 lg:col-span-5" aria-labelledby="ops-heading">
+      <div class="border-b border-slate-800/80 pb-3.5">
+        <h2 id="ops-heading" class="text-base font-bold tracking-tight text-white">Ledger &amp; Guardrail Telemetry</h2>
+      </div>
+
+      <div>
+        <h3 class="mb-1.5 font-mono text-xs uppercase tracking-wider text-slate-400">Active Customer Ledger (SQLite ACID)</h3>
+        <div id="customer-profile" class="card-box rounded-xl border border-slate-800 bg-slate-950/75 p-3.5 text-sm text-slate-200" aria-live="polite">
+          Loading account...
+        </div>
+      </div>
+
+      <div>
+        <h3 class="mb-1.5 font-mono text-xs uppercase tracking-wider text-slate-400">LangGraph Policy &amp; Audit Trace</h3>
+        <div id="verdict-trace" class="card-box rounded-xl border border-slate-800 bg-slate-950/75 p-3.5 text-sm text-slate-200" aria-live="polite">
+          Awaiting turn execution...
+        </div>
+      </div>
+
+      <div>
+        <h3 class="mb-1.5 font-mono text-xs uppercase tracking-wider text-slate-400">Supervisor HITL Escalation Queue</h3>
+        <div id="hitl-queue" class="hitl-queue" aria-live="polite"></div>
+      </div>
+    </aside>
+  </main>
+
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>
