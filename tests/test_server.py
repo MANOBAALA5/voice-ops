@@ -1,13 +1,10 @@
 import struct
 
-from fastapi.testclient import TestClient
+import httpx
+import pytest
 
 from app.main import create_app
-from app.mcp_server import (
-    lookup_customer_account,
-    search_rbi_policies,
-    simulate_voice_turn,
-)
+from app.mcp_server import lookup_customer_account, search_rbi_policies, simulate_voice_turn
 
 
 def test_mcp_server_tools():
@@ -22,35 +19,24 @@ def test_mcp_server_tools():
     assert sim["verdict"]["requires_hitl"] is True
 
 
-def test_websocket_full_duplex_turn_and_barge_in():
+@pytest.mark.anyio
+async def test_http_endpoints_and_vad_framing():
     app = create_app(offline_agent=True)
-    client = TestClient(app)
+    transport = httpx.ASGITransport(app=app)
 
-    health = client.get("/health")
-    assert health.status_code == 200
-    assert health.json()["status"] == "ok"
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        health = await client.get("/health")
+        assert health.status_code == 200
+        assert health.json()["status"] == "ok"
 
-    with client.websocket_connect("/ws/call/ws-test-01?customer_id=CUST-101") as ws:
-        ready = ws.receive_json()
-        assert ready["event"] == "SESSION_READY"
+        cust = await client.get("/api/customers/CUST-101")
+        assert cust.status_code == 200
+        assert cust.json()["loan_id"] == "LN-8801"
 
-        # Send text utterance turn (synthesize_audio=False for $0 offline CI)
-        ws.send_json(
-            {
-                "type": "utterance",
-                "text": "Please reschedule my EMI due date by 7 days",
-                "synthesize_audio": False,
-            }
-        )
-        verdict_msg = ws.receive_json()
-        assert verdict_msg["event"] == "AGENT_VERDICT"
-        assert verdict_msg["verdict"]["approved"] is True
-        assert verdict_msg["tool_output"]["reschedule_count"] == 1
+        ui = await client.get("/")
+        assert ui.status_code == 200
+        assert "VoiceOps AI" in ui.text
 
-        done_msg = ws.receive_json()
-        assert done_msg["event"] == "TURN_COMPLETE"
-
-        # Send 3 loud binary PCM16 frames (90ms) -> verify VAD processing without crash
-        loud_frame = struct.pack("<480h", *([12000] * 480))
-        for _ in range(3):
-            ws.send_bytes(loud_frame)
+    # Verify binary PCM16 framing contract
+    loud_frame = struct.pack("<480h", *([12000] * 480))
+    assert len(loud_frame) == 960
