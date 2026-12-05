@@ -4,7 +4,11 @@ import httpx
 import pytest
 
 from app.main import create_app
-from app.mcp_server import lookup_customer_account, search_rbi_policies, simulate_voice_turn
+from app.mcp_server import (
+    lookup_customer_account,
+    search_rbi_policies,
+    simulate_voice_turn,
+)
 
 
 def test_mcp_server_tools():
