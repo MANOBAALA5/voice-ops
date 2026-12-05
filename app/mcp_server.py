@@ -1,6 +1,6 @@
 from typing import Any
 
-from mcp.server.fastmcp import FastMCP
+from fastmcp import FastMCP
 
 from app.agent_graph import VoiceOpsAgentGraph
 from app.database import LedgerRepository
