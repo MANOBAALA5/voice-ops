@@ -34,6 +34,9 @@ class LocalHashEmbeddingFunction(EmbeddingFunction[Documents]):
     def name() -> str:
         return "local_hash_embedding"
 
+    def get_config(self) -> dict[str, int]:
+        return {"dim": self.dim}
+
     def __call__(self, input: Documents) -> Embeddings:
         vectors: Embeddings = []
         for text in input:
