@@ -14,7 +14,10 @@ class PolicyClause:
     title: str
     citation: str
     content: str
-    score: float = 0.0
+    score: float = 0.0 
+
+
+
 
 
 class RetrieverBackend(Protocol):
@@ -27,6 +30,10 @@ class LocalHashEmbeddingFunction(EmbeddingFunction[Documents]):
     def __init__(self, dim: int = 128) -> None:
         self.dim = dim
 
+    @staticmethod
+    def name() -> str:
+        return "local_hash_embedding"
+
     def __call__(self, input: Documents) -> Embeddings:
         vectors: Embeddings = []
         for text in input:
@@ -38,7 +45,6 @@ class LocalHashEmbeddingFunction(EmbeddingFunction[Documents]):
             norm = math.sqrt(sum(v * v for v in vec)) or 1.0
             vectors.append([v / norm for v in vec])
         return vectors
-
 
 DEFAULT_FINTECH_POLICIES: list[PolicyClause] = [
     PolicyClause(
