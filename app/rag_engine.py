@@ -1,10 +1,11 @@
+import hashlib
 import math
 import re
 from dataclasses import dataclass
-from typing import Protocol
 
 import chromadb
 from chromadb.api.types import Documents, EmbeddingFunction, Embeddings
+from chromadb.utils.embedding_functions import ONNXMiniLM_L6_V2
 from rank_bm25 import BM25Okapi
 
 
@@ -14,25 +15,14 @@ class PolicyClause:
     title: str
     citation: str
     content: str
-    score: float = 0.0 
-
-
-
-
-
-class RetrieverBackend(Protocol):
-    def search(self, query: str, top_k: int) -> list[str]: ...
+    score: float = 0.0
 
 
 class LocalHashEmbeddingFunction(EmbeddingFunction[Documents]):
-    """Zero-download, deterministic CPU embedding adapter for fast offline/CI vector search."""
+    """Deterministic zero-network fallback embedding function when ONNX weights are unavailable."""
 
     def __init__(self, dim: int = 128) -> None:
         self.dim = dim
-
-    @classmethod
-    def build_from_config(cls, config: dict[str, int]) -> "LocalHashEmbeddingFunction":
-        return cls(dim=config.get("dim", 128))
 
     @staticmethod
     def name() -> str:
@@ -46,138 +36,134 @@ class LocalHashEmbeddingFunction(EmbeddingFunction[Documents]):
         for text in input:
             vec = [0.0] * self.dim
             tokens = re.findall(r"[a-z0-9]+", text.lower())
-            for token in tokens:
-                idx = hash(token) % self.dim
+            for tok in tokens:
+                idx = int(hashlib.sha256(tok.encode("utf-8")).hexdigest(), 16) % self.dim
                 vec[idx] += 1.0
             norm = math.sqrt(sum(v * v for v in vec)) or 1.0
             vectors.append([v / norm for v in vec])
         return vectors
 
-DEFAULT_FINTECH_POLICIES: list[PolicyClause] = [
+
+DEFAULT_RBI_POLICIES: list[PolicyClause] = [
     PolicyClause(
         clause_id="POL-EMI-01",
-        title="EMI Due Date Rescheduling Eligibility",
-        citation="RBI Fair Practices Code Sec 4.2",
+        title="EMI Due Date Rescheduling Window",
+        citation="RBI Fair Practices Code Sec 4.2 & Internal SOP-11",
         content=(
-            "Active loan accounts may reschedule an upcoming EMI due date by 1 to 15 calendar days "
-            "up to a maximum of 2 times per loan tenure without late fee penalties. Accounts with "
-            "2 prior reschedules or DELINQUENT status require human supervisor escalation."
+            "Active borrowers with fewer than 2 prior reschedules may defer an upcoming EMI "
+            "due date by 1 to 15 calendar days without penal interest if requested at least "
+            "24 hours before the scheduled auto-debit date."
         ),
     ),
     PolicyClause(
-        clause_id="POL-DSP-02",
-        title="UPI & Auto-Debit Duplicate Payment Dispute SLA",
-        citation="RBI Digital Payments Ombudsman Guideline 3.1",
+        clause_id="POL-EMI-02",
+        title="Delinquent Account Restructuring Escalation",
+        citation="RBI Prudential Framework on Resolution of Stressed Assets",
         content=(
-            "Duplicate UPI or NACH auto-debit deductions must be logged with a valid transaction "
-            "reference ID. Automated instant provisional credit is permitted only for disputes up to "
-            "INR 5,000. Any dispute exceeding INR 5,000 requires Human-in-the-Loop (HITL) supervisor approval "
-            "and settles within T+3 working days."
+            "Borrowers flagged as DELINQUENT or exceeding 2 prior EMI deferrals are ineligible "
+            "for automated due-date shifts and must be routed to a Human Collections Specialist."
+        ),
+    ),
+    PolicyClause(
+        clause_id="POL-DSP-01",
+        title="Unauthorized UPI / Auto-Debit Dispute SLA",
+        citation="RBI Circular on Limiting Liability of Customers in Unauthorised Electronic Transactions",
+        content=(
+            "Duplicate debit or failed UPI reversal claims up to INR 5,000 qualify for instant "
+            "provisional shadow credit. Disputes exceeding INR 5,000 require Supervisor HITL sign-off "
+            "and T+5 working day reconciliation."
         ),
     ),
     PolicyClause(
         clause_id="POL-REF-03",
-        title="Prepayment & Foreclosure Fee Waiver",
-        citation="RBI Master Direction on Floating Rate Loans Sec 7.4",
+        title="Floating Rate Loan Foreclosure & Prepayment",
+        citation="RBI Master Direction on Foreclosure Charges (NBFC-ND-SI)",
         content=(
-            "Zero foreclosure charges or prepayment penalties apply to individual borrowers on "
-            "floating-rate term loans. Refunds for excess EMI collections are processed back to "
-            "the source bank account within 5 business days."
+            "Zero foreclosure charges or prepayment penalties apply on floating-rate term loans "
+            "sanctioned to individual borrowers for non-business purposes."
         ),
     ),
     PolicyClause(
         clause_id="POL-ESC-04",
-        title="Mandatory Supervisor Escalation Triggers",
-        citation="VoiceOps Internal Risk & Compliance Charter Sec 2.1",
+        title="Mandatory Human Escalation Triggers",
+        citation="RBI Integrated Ombudsman Scheme 2021 Clause 8",
         content=(
-            "Immediately escalate to a human supervisor if the customer requests a waiver above "
-            "INR 5,000, alleges fraud or unauthorized account takeover, or expresses intent to file "
-            "a legal or banking ombudsman complaint."
+            "Any customer threatening legal action, banking ombudsman complaint, harassment allegation, "
+            "or fraud claim must be immediately transferred to a senior human supervisor."
         ),
     ),
 ]
 
 
 class PolicyRAGEngine:
-    """Hybrid BM25 + ChromaDB HNSW retriever merged via Reciprocal Rank Fusion (RRF)."""
+    """Hybrid BM25 + ChromaDB ONNX Dense Vector Engine fused via Reciprocal Rank Fusion (RRF)."""
 
     def __init__(
         self,
-        policies: list[PolicyClause] | None = None,
-        persist_dir: str | None = None,
-        rrf_k: int = 60,
+        clauses: list[PolicyClause] | None = None,
+        use_onnx_embeddings: bool = True,
     ) -> None:
-        self.policies = policies or DEFAULT_FINTECH_POLICIES
-        self.rrf_k = rrf_k
-        self._policy_map = {p.clause_id: p for p in self.policies}
+        self.clauses = clauses or DEFAULT_RBI_POLICIES
+        self._clause_map = {c.clause_id: c for c in self.clauses}
 
         # 1. Lexical BM25 Index
-        tokenized_corpus = [self._tokenize(f"{p.title} {p.citation} {p.content}") for p in self.policies]
+        tokenized_corpus = [self._tokenize(f"{c.title} {c.content}") for c in self.clauses]
         self._bm25 = BM25Okapi(tokenized_corpus)
 
-        # 2. Dense ChromaDB HNSW Index (ephemeral in-memory if persist_dir is None)
-        client = (
-            chromadb.PersistentClient(path=persist_dir)
-            if persist_dir
-            else chromadb.EphemeralClient()
+        # 2. Dense ChromaDB HNSW Index (all-MiniLM-L6-v2 ONNX with hash fallback)
+        embedder: EmbeddingFunction[Documents] = LocalHashEmbeddingFunction()
+        if use_onnx_embeddings:
+            try:
+                embedder = ONNXMiniLM_L6_V2()
+            except (ImportError, OSError, RuntimeError, ValueError):
+                embedder = LocalHashEmbeddingFunction()
+
+        self._client = chromadb.Client()
+        self._collection = self._client.get_or_create_collection(
+            name="rbi_fintech_policies_v2",
+            embedding_function=embedder,
         )
-        self._collection = client.get_or_create_collection(
-            name="voiceops_rbi_policies",
-            embedding_function=LocalHashEmbeddingFunction(),
-            metadata={"hnsw:space": "cosine"},
-        )
-        self._index_chroma()
+        if self._collection.count() == 0:
+            self._collection.add(
+                ids=[c.clause_id for c in self.clauses],
+                documents=[f"{c.title}: {c.content}" for c in self.clauses],
+                metadatas=[{"citation": c.citation, "title": c.title} for c in self.clauses],
+            )
 
     @staticmethod
     def _tokenize(text: str) -> list[str]:
         return re.findall(r"[a-z0-9]+", text.lower())
 
-    def _index_chroma(self) -> None:
-        if self._collection.count() == len(self.policies):
-            return
-        self._collection.upsert(
-            ids=[p.clause_id for p in self.policies],
-            documents=[f"{p.title} ({p.citation}): {p.content}" for p in self.policies],
-            metadatas=[{"citation": p.citation, "title": p.title} for p in self.policies],
-        )
-
-    def _bm25_rank(self, query: str) -> list[str]:
-        scores = self._bm25.get_scores(self._tokenize(query))
-        ranked = sorted(
-            zip(self.policies, scores, strict=True),
-            key=lambda item: item[1],
+    def retrieve(self, query: str, top_k: int = 2, rrf_k: int = 60) -> list[PolicyClause]:
+        """Fuses BM25 lexical rankings and Chroma dense rankings via Reciprocal Rank Fusion."""
+        tokens = self._tokenize(query)
+        bm25_scores = self._bm25.get_scores(tokens)
+        bm25_ranked = sorted(
+            zip([c.clause_id for c in self.clauses], bm25_scores, strict=True),
+            key=lambda x: x[1],
             reverse=True,
         )
-        return [clause.clause_id for clause, score in ranked if score > 0]
 
-    def _vector_rank(self, query: str, n_results: int) -> list[str]:
-        result = self._collection.query(query_texts=[query], n_results=n_results)
-        ids = result.get("ids") or [[]]
-        return list(ids[0])
+        dense_res = self._collection.query(query_texts=[query], n_results=len(self.clauses))
+        dense_ids: list[str] = dense_res["ids"][0] if dense_res.get("ids") else []
 
-    def retrieve(self, query: str, top_k: int = 2) -> list[PolicyClause]:
-        """Fuses lexical BM25 and vector HNSW rankings using Reciprocal Rank Fusion."""
-        if not query.strip():
-            return []
+        rrf_scores: dict[str, float] = {c.clause_id: 0.0 for c in self.clauses}
+        for rank, (cid, _) in enumerate(bm25_ranked, start=1):
+            rrf_scores[cid] += 1.0 / (rrf_k + rank)
+        for rank, cid in enumerate(dense_ids, start=1):
+            rrf_scores[cid] += 1.0 / (rrf_k + rank)
 
-        bm25_ids = self._bm25_rank(query)
-        vector_ids = self._vector_rank(query, n_results=min(len(self.policies), max(top_k * 2, 3)))
-
-        rrf_scores: dict[str, float] = {}
-        for rank, clause_id in enumerate(bm25_ids, start=1):
-            rrf_scores[clause_id] = rrf_scores.get(clause_id, 0.0) + 1.0 / (self.rrf_k + rank)
-
-        for rank, clause_id in enumerate(vector_ids, start=1):
-            rrf_scores[clause_id] = rrf_scores.get(clause_id, 0.0) + 1.0 / (self.rrf_k + rank)
-
-        ordered_ids = sorted(rrf_scores.keys(), key=lambda cid: rrf_scores[cid], reverse=True)[:top_k]
-        return [
-            PolicyClause(
-                clause_id=self._policy_map[cid].clause_id,
-                title=self._policy_map[cid].title,
-                citation=self._policy_map[cid].citation,
-                content=self._policy_map[cid].content,
-                score=round(rrf_scores[cid], 6),
+        ordered = sorted(rrf_scores.items(), key=lambda x: x[1], reverse=True)[:top_k]
+        results: list[PolicyClause] = []
+        for cid, score in ordered:
+            base = self._clause_map[cid]
+            results.append(
+                PolicyClause(
+                    clause_id=base.clause_id,
+                    title=base.title,
+                    citation=base.citation,
+                    content=base.content,
+                    score=round(score, 6),
+                )
             )
-            for cid in ordered_ids
-        ]
+        return results
