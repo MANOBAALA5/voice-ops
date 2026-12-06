@@ -179,5 +179,7 @@ def create_app(offline_agent: bool = False) -> FastAPI:
             if active_tts_task and not active_tts_task.done():
                 active_tts_task.cancel()
 
+    return app
+
 
 app = create_app(offline_agent=False)
