@@ -1,9 +1,11 @@
 import re
-from typing import Any, TypedDict
+from typing import Annotated, Any, TypedDict
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
+from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
 
 from app.core.llm_factory import get_llm
 from app.database import LedgerRepository
@@ -17,6 +19,7 @@ class VoiceAgentState(TypedDict, total=False):
     session_id: str
     customer_id: str
     user_utterance: str
+    messages: Annotated[list[AnyMessage], add_messages]
     retrieved_policies: list[PolicyClause]
     verdict: ActionVerdict
     tool_output: dict[str, Any] | None
@@ -24,7 +27,7 @@ class VoiceAgentState(TypedDict, total=False):
 
 
 class VoiceOpsAgentGraph:
-    """Cyclic LangGraph orchestrator combining Hybrid Policy RAG, Guardrails, and ACID Ledger Tools."""
+    """Cyclic LangGraph orchestrator with multi-turn checkpointer memory, RAG, guardrails, and HITL."""
 
     def __init__(
         self,
@@ -37,6 +40,7 @@ class VoiceOpsAgentGraph:
         self.rag = rag_engine
         self.offline_mode = offline_mode
         self._llm = llm if (llm is not None or offline_mode) else get_llm()
+        self.checkpointer = MemorySaver()
         self.graph = self._build_graph()
 
     def _build_graph(self):
@@ -55,7 +59,7 @@ class VoiceOpsAgentGraph:
             {"execute": "execute_tool", "skip": END},
         )
         builder.add_edge("execute_tool", END)
-        return builder.compile()
+        return builder.compile(checkpointer=self.checkpointer)
 
     def _retrieve_policy_node(self, state: VoiceAgentState) -> VoiceAgentState:
         policies = self.rag.retrieve(state.get("user_utterance", ""), top_k=2)
@@ -64,12 +68,23 @@ class VoiceOpsAgentGraph:
     def _reason_and_route_node(self, state: VoiceAgentState) -> VoiceAgentState:
         utterance = state.get("user_utterance", "")
         customer_id = state.get("customer_id", "CUST-101")
+        history = state.get("messages", [])
         policies = state.get("retrieved_policies", [])
         top_citation = policies[0].citation if policies else "RBI Fair Practices Code Sec 4.2"
 
         if self.offline_mode or self._llm is None:
-            verdict = self._deterministic_offline_verdict(utterance, customer_id, top_citation)
-            return {"verdict": verdict}
+            prior_text = " ".join(
+                m.content for m in history if isinstance(m, HumanMessage) and isinstance(m.content, str)
+            )
+            combined = f"{prior_text} {utterance}".strip()
+            verdict = self._deterministic_offline_verdict(combined, customer_id, top_citation)
+            return {
+                "verdict": verdict,
+                "messages": [
+                    HumanMessage(content=utterance),
+                    AIMessage(content=verdict.spoken_response),
+                ],
+            }
 
         customer = self.ledger.get_customer(customer_id)
         policy_context = "\n".join(
@@ -87,9 +102,15 @@ class VoiceOpsAgentGraph:
         )
         structured_llm = self._llm.with_structured_output(ActionVerdict)
         verdict = structured_llm.invoke(
-            [SystemMessage(content=system_prompt), HumanMessage(content=utterance)]
+            [SystemMessage(content=system_prompt), *history[-6:], HumanMessage(content=utterance)]
         )
-        return {"verdict": verdict}
+        return {
+            "verdict": verdict,
+            "messages": [
+                HumanMessage(content=utterance),
+                AIMessage(content=verdict.spoken_response),
+            ],
+        }
 
     @staticmethod
     def _deterministic_offline_verdict(
@@ -104,7 +125,7 @@ class VoiceOpsAgentGraph:
                 intent="escalate",
                 approved=False,
                 requires_hitl=True,
-                policy_citation="VoiceOps Internal Risk & Compliance Charter Sec 2.1",
+                policy_citation="RBI Integrated Ombudsman Scheme 2021 Clause 8",
                 spoken_response="I am connecting you to a senior supervisor immediately to assist with this matter.",
             )
 
@@ -194,7 +215,7 @@ class VoiceOpsAgentGraph:
                     "verdict": verdict.model_copy(
                         update={
                             "requires_hitl": True,
-                            "policy_citation": "RBI Digital Payments Ombudsman Guideline 3.1",
+                            "policy_citation": "RBI Circular on Limiting Liability of Customers in Unauthorised Electronic Transactions",
                         }
                     )
                 }
@@ -247,5 +268,8 @@ class VoiceOpsAgentGraph:
                 "session_id": session_id,
                 "customer_id": customer_id,
                 "user_utterance": user_utterance,
-            }
+                "tool_output": None,
+                "audit_id": None,
+            },
+            config={"configurable": {"thread_id": session_id}},
         )

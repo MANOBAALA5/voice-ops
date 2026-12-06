@@ -1,5 +1,6 @@
 export class CommandCenterRenderer {
-  constructor() {
+  constructor({ onApproveHitl } = {}) {
+    this.onApproveHitl = onApproveHitl;
     this.transcriptEl = document.getElementById("transcript-feed");
     this.statusBadge = document.getElementById("conn-status");
     this.ttftEl = document.getElementById("metric-ttft");
@@ -94,15 +95,20 @@ export class CommandCenterRenderer {
     desc.textContent = `"${payload.utterance}" (${payload.verdict.policy_citation})`;
 
     const approveBtn = document.createElement("button");
-    approveBtn.className = "mt-2 min-h-[38px] rounded-lg bg-amber-400 px-3.5 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-amber-300";
+    approveBtn.className =
+      "mt-2 min-h-[38px] rounded-lg bg-amber-400 px-3.5 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-amber-300";
     approveBtn.type = "button";
     approveBtn.textContent = "Approve Escalation";
-    approveBtn.onclick = () => {
+    approveBtn.addEventListener("click", () => {
+      const disputeId = payload.tool_output && payload.tool_output.dispute_id;
+      if (disputeId && this.onApproveHitl) {
+        this.onApproveHitl(disputeId);
+      }
       box.classList.remove("hitl-alert");
       approveBtn.disabled = true;
       approveBtn.textContent = "Approved by Supervisor";
       this.appendMessage("system", `[SUPERVISOR] Approved escalation for ${payload.session_id}`);
-    };
+    });
 
     box.append(title, desc, approveBtn);
     this.hitlContainer.prepend(box);

@@ -1,7 +1,9 @@
 import { CommandCenterRenderer } from "./render.js";
 import { VoiceOpsWSClient } from "./ws_client.js";
 
-const renderer = new CommandCenterRenderer();
+const renderer = new CommandCenterRenderer({
+  onApproveHitl: (disputeId) => client.approveEscalation(disputeId),
+});
 let micActive = false;
 
 const client = new VoiceOpsWSClient({
@@ -41,11 +43,13 @@ const client = new VoiceOpsWSClient({
   },
 });
 
+
 async function loadCustomerProfile(customerId) {
   const res = await fetch(`/api/customers/${encodeURIComponent(customerId)}`);
   const data = await res.json();
   renderer.renderCustomer(data);
 }
+
 
 function enable3DCardTilt() {
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -113,6 +117,7 @@ document.getElementById("utterance-form").addEventListener("submit", (e) => {
   input.value = "";
 });
 
+
 document.querySelectorAll(".chip").forEach((chip) => {
   chip.addEventListener("click", () => {
     const text = chip.dataset.utterance;
@@ -121,6 +126,8 @@ document.querySelectorAll(".chip").forEach((chip) => {
     client.sendUtterance(text, speakToggle);
   });
 });
+
+
 
 enable3DCardTilt();
 renderer.drawWaveform(0);

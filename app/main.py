@@ -1,4 +1,5 @@
 import asyncio
+import json
 import time
 from contextlib import suppress
 from pathlib import Path
@@ -158,8 +159,6 @@ def create_app(offline_agent: bool = False) -> FastAPI:
 
                 # JSON upstream: text utterance simulation, barge-in trigger, or HITL override
                 elif "text" in message and message["text"] is not None:
-                    import json
-
                     payload = json.loads(message["text"])
                     msg_type = payload.get("type", "utterance")
 
@@ -172,6 +171,17 @@ def create_app(offline_agent: bool = False) -> FastAPI:
                             await cancel_active_speech("new_turn_override")
                             active_tts_task = asyncio.create_task(
                                 run_agent_and_stream_reply(text, synthesize_audio=speak)
+                            )
+                    elif msg_type == "hitl_approve":
+                        dispute_id = str(payload.get("dispute_id", "")).strip()
+                        if dispute_id:
+                            updated_dispute = ledger.approve_dispute(dispute_id)
+                            await websocket.send_json(
+                                {
+                                    "event": "HITL_APPROVED",
+                                    "session_id": session_id,
+                                    "dispute": updated_dispute,
+                                }
                             )
         except WebSocketDisconnect:
             pass

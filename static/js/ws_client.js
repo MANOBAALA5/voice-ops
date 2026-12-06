@@ -64,6 +64,17 @@ export class VoiceOpsWSClient {
     }
   }
 
+  approveEscalation(disputeId) {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(
+        JSON.stringify({
+          type: "hitl_approve",
+          dispute_id: disputeId,
+        })
+      );
+    }
+  }
+
   async startMic() {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       throw new Error("Connect WebSocket session before enabling microphone.");
@@ -163,3 +174,4 @@ export class VoiceOpsWSClient {
     this.isPlaying = false;
   }
 }
+

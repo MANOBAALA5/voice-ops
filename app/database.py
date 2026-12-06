@@ -174,7 +174,26 @@ class LedgerRepository:
                 (dispute_id,),
             ).fetchone()
             return dict(row)
+    def approve_dispute(self, dispute_id: str) -> dict[str, Any]:
+        """Atomically transitions an OPEN dispute to APPROVED_BY_SUPERVISOR."""
+        with self.transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM disputes WHERE dispute_id = ?;",
+                (dispute_id,),
+            ).fetchone()
+            if row is None:
+                raise LookupError(f"Dispute '{dispute_id}' not found.")
 
+            conn.execute(
+                "UPDATE disputes SET status = 'APPROVED_BY_SUPERVISOR' WHERE dispute_id = ?;",
+                (dispute_id,),
+            )
+            updated = conn.execute(
+                "SELECT * FROM disputes WHERE dispute_id = ?;",
+                (dispute_id,),
+            ).fetchone()
+            return dict(updated)
+        
     def record_audit(self, entry: AuditEntry) -> str:
         """Persists an immutable compliance AuditEntry into audit_logs."""
         with self.transaction() as conn:
