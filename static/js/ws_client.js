@@ -5,7 +5,8 @@ export class VoiceOpsWSClient {
     this.ws = null;
     this.audioCtx = null;
     this.micStream = null;
-    this.processor = null;
+    this.workletNode = null;
+    this.sourceNode = null;
     this.audioQueue = [];
     this.currentAudio = null;
     this.isPlaying = false;
@@ -67,37 +68,49 @@ export class VoiceOpsWSClient {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       throw new Error("Connect WebSocket session before enabling microphone.");
     }
-    this.micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    this.audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
-    const source = this.audioCtx.createMediaStreamSource(this.micStream);
-    // 512 samples @ 16kHz = 32ms frame (~30ms VAD cadence)
-    this.processor = this.audioCtx.createScriptProcessor(512, 1, 1);
 
-    this.processor.onaudioprocess = (e) => {
-      const float32 = e.inputBuffer.getChannelData(0);
-      const pcm16 = new Int16Array(float32.length);
-      let sumSq = 0;
-      for (let i = 0; i < float32.length; i++) {
-        const clamped = Math.max(-1, Math.min(1, float32[i]));
-        pcm16[i] = clamped < 0 ? clamped * 32768 : clamped * 32767;
-        sumSq += clamped * clamped;
+    this.micStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    });
+
+    this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    await this.audioCtx.audioWorklet.addModule("/static/js/pcm_worklet.js");
+
+    this.sourceNode = this.audioCtx.createMediaStreamSource(this.micStream);
+    this.workletNode = new AudioWorkletNode(this.audioCtx, "pcm16-downsample-processor", {
+      processorOptions: {
+        targetSampleRate: 16000,
+        frameSize: 480, // 30ms @ 16kHz = 960 bytes
+      },
+    });
+
+    this.workletNode.port.onmessage = (event) => {
+      const { pcmBuffer, rms } = event.data;
+      if (this.onAudioLevel) {
+        this.onAudioLevel(rms);
       }
-      const rms = Math.sqrt(sumSq / float32.length);
-      if (this.onAudioLevel) this.onAudioLevel(rms);
-
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-        this.ws.send(pcm16.buffer);
+        this.ws.send(pcmBuffer);
       }
     };
 
-    source.connect(this.processor);
-    this.processor.connect(this.audioCtx.destination);
+    this.sourceNode.connect(this.workletNode);
   }
 
   stopMic() {
-    if (this.processor) {
-      this.processor.disconnect();
-      this.processor = null;
+    if (this.workletNode) {
+      this.workletNode.port.onmessage = null;
+      this.workletNode.disconnect();
+      this.workletNode = null;
+    }
+    if (this.sourceNode) {
+      this.sourceNode.disconnect();
+      this.sourceNode = null;
     }
     if (this.micStream) {
       this.micStream.getTracks().forEach((t) => t.stop());
