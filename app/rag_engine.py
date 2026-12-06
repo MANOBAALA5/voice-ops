@@ -135,6 +135,8 @@ class PolicyRAGEngine:
         return re.findall(r"[a-z0-9]+", text.lower())
 
     def retrieve(self, query: str, top_k: int = 2, rrf_k: int = 60) -> list[PolicyClause]:
+        if not query.strip():
+            return []
         """Fuses BM25 lexical rankings and Chroma dense rankings via Reciprocal Rank Fusion."""
         tokens = self._tokenize(query)
         bm25_scores = self._bm25.get_scores(tokens)
