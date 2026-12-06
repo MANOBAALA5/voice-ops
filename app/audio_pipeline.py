@@ -1,11 +1,11 @@
-from collections.abc import AsyncIterator, Callable
 import math
 import re
 import struct
+from collections.abc import AsyncIterator, Callable
 
 import edge_tts
-from faster_whisper import WhisperModel
 import numpy as np
+from faster_whisper import WhisperModel
 
 from app.core.config import Settings, get_settings
 from app.schemas import AudioChunk, ConversationPhase, TurnState
