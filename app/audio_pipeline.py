@@ -1,14 +1,45 @@
+from collections.abc import AsyncIterator, Callable
 import math
 import re
 import struct
-from collections.abc import AsyncIterator, Callable
 
 import edge_tts
-import numpy as np
 from faster_whisper import WhisperModel
+import numpy as np
 
 from app.core.config import Settings, get_settings
 from app.schemas import AudioChunk, ConversationPhase, TurnState
+
+
+class SileroONNXEstimator:
+    """CPU ONNX neural voice activity detector operating on 30ms (480-sample) 16kHz frames."""
+
+    def __init__(self, sample_rate: int = 16000) -> None:
+        from silero_vad import load_silero_vad
+
+        self.sample_rate = sample_rate
+        self.model = load_silero_vad(onnx=True)
+
+    def reset_states(self) -> None:
+        self.model.reset_states()
+
+    def __call__(self, pcm_bytes: bytes) -> float:
+        audio_int16 = np.frombuffer(pcm_bytes, dtype=np.int16)
+        if audio_int16.size == 0:
+            return 0.0
+
+        # Silero VAD v5 expects 512 samples @ 16kHz (32ms); pad 480-sample (30ms) frames cleanly
+        audio_float32 = audio_int16.astype(np.float32) / 32768.0
+        if audio_float32.size < 512:
+            audio_float32 = np.pad(audio_float32, (0, 512 - audio_float32.size))
+        elif audio_float32.size > 512:
+            audio_float32 = audio_float32[:512]
+
+        import torch
+
+        with torch.no_grad():
+            prob = self.model(torch.from_numpy(audio_float32), self.sample_rate).item()
+        return round(float(prob), 4)
 
 
 class VADStateMachine:
@@ -96,11 +127,26 @@ class SentenceStreamChunker:
 
 
 class AudioPipeline:
-    """CPU-optimized streaming Ear (VAD + Faster-Whisper INT8) & Mouth (Edge-TTS)."""
+    """CPU-optimized streaming Ear (Silero VAD + Faster-Whisper INT8) & Mouth (Edge-TTS)."""
 
-    def __init__(self, settings: Settings | None = None, lazy_load_stt: bool = True) -> None:
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        lazy_load_stt: bool = True,
+        use_neural_vad: bool = True,
+    ) -> None:
         self.settings = settings or get_settings()
-        self.vad = VADStateMachine(threshold=self.settings.vad_threshold)
+        estimator: Callable[[bytes], float] | None = None
+        if use_neural_vad:
+            try:
+                estimator = SileroONNXEstimator(sample_rate=self.settings.audio_sample_rate)
+            except (ImportError, OSError, RuntimeError, ValueError):
+                estimator = None  # Graceful fallback to RMS energy estimator
+
+        self.vad = VADStateMachine(
+            threshold=self.settings.vad_threshold,
+            prob_estimator=estimator,
+        )
         self._whisper: WhisperModel | None = None
         if not lazy_load_stt:
             self._load_whisper()
