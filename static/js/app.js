@@ -15,6 +15,8 @@ const client = new VoiceOpsWSClient({
         break;
       case "WS_DISCONNECTED":
         renderer.setConnectionState("DISCONNECTED", "default");
+        micActive = false;
+        document.getElementById("btn-mic").textContent = "Enable Mic";
         break;
       case "SESSION_READY":
         renderer.appendMessage("system", `Session ${msg.session_id} active for ${msg.customer_id}`);
@@ -31,6 +33,12 @@ const client = new VoiceOpsWSClient({
         renderer.renderVerdict(msg);
         loadCustomerProfile(document.getElementById("customer-select").value);
         break;
+      case "HITL_APPROVED":
+        renderer.appendMessage(
+          "system",
+          `[SUPERVISOR HITL] Dispute ${msg.dispute.dispute_id} (${msg.dispute.transaction_ref}) -> ${msg.dispute.status}`
+        );
+        break;
       case "TELEMETRY":
         renderer.updateTelemetry(msg);
         break;
@@ -43,13 +51,11 @@ const client = new VoiceOpsWSClient({
   },
 });
 
-
 async function loadCustomerProfile(customerId) {
   const res = await fetch(`/api/customers/${encodeURIComponent(customerId)}`);
   const data = await res.json();
   renderer.renderCustomer(data);
 }
-
 
 function enable3DCardTilt() {
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -64,6 +70,16 @@ function enable3DCardTilt() {
       card.style.transform = "perspective(1200px) rotateY(0deg) rotateX(0deg)";
     });
   });
+}
+
+function dispatchUtterance(text) {
+  if (!client.ws || client.ws.readyState !== WebSocket.OPEN) {
+    renderer.appendMessage("system", "Click 'Start Call' first to open a live WebSocket session.");
+    return;
+  }
+  const speakEnabled = document.getElementById("tts-toggle").checked;
+  renderer.appendMessage("user", text);
+  client.sendUtterance(text, speakEnabled);
 }
 
 document.getElementById("customer-select").addEventListener("change", (e) => {
@@ -99,7 +115,6 @@ document.getElementById("btn-barge-in").addEventListener("click", () => {
   client.triggerBargeIn();
 });
 
-// Keyboard accessibility: Press Escape anytime to trigger Barge-In Cut
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     client.triggerBargeIn();
@@ -109,25 +124,18 @@ document.addEventListener("keydown", (e) => {
 document.getElementById("utterance-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const input = document.getElementById("utterance-input");
-  const speakToggle = document.getElementById("tts-toggle").checked;
   const text = input.value.trim();
   if (!text) return;
-  renderer.appendMessage("user", text);
-  client.sendUtterance(text, speakToggle);
+  dispatchUtterance(text);
   input.value = "";
 });
-
 
 document.querySelectorAll(".chip").forEach((chip) => {
   chip.addEventListener("click", () => {
     const text = chip.dataset.utterance;
-    const speakToggle = document.getElementById("tts-toggle").checked;
-    renderer.appendMessage("user", text);
-    client.sendUtterance(text, speakToggle);
+    if (text) dispatchUtterance(text);
   });
 });
-
-
 
 enable3DCardTilt();
 renderer.drawWaveform(0);
